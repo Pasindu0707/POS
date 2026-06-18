@@ -1,0 +1,202 @@
+@import "tailwindcss";
+
+/*
+ * Semantic design tokens. The runtime values live in CSS custom properties set
+ * by `theme.ts#applyTheme` (driven by the theme store); these `@theme` entries
+ * expose them to Tailwind as utilities, e.g. `bg-card`, `text-muted`,
+ * `border-surface-200`, `bg-primary`. Components never hardcode slate/sky again.
+ */
+@theme {
+  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Consolas", monospace;
+
+  --color-primary: var(--primary-color);
+  --color-primary-50: var(--primary-50);
+  --color-primary-100: var(--primary-100);
+  --color-primary-200: var(--primary-200);
+  --color-primary-300: var(--primary-300);
+  --color-primary-400: var(--primary-400);
+  --color-primary-500: var(--primary-500);
+  --color-primary-600: var(--primary-600);
+  --color-primary-700: var(--primary-700);
+  --color-primary-800: var(--primary-800);
+  --color-primary-900: var(--primary-900);
+  --color-primary-950: var(--primary-950);
+
+  --color-surface-0: var(--surface-0);
+  --color-surface-50: var(--surface-50);
+  --color-surface-100: var(--surface-100);
+  --color-surface-200: var(--surface-200);
+  --color-surface-300: var(--surface-300);
+  --color-surface-400: var(--surface-400);
+  --color-surface-500: var(--surface-500);
+  --color-surface-600: var(--surface-600);
+  --color-surface-700: var(--surface-700);
+  --color-surface-800: var(--surface-800);
+  --color-surface-900: var(--surface-900);
+  --color-surface-950: var(--surface-950);
+
+  --color-ground: var(--surface-ground);
+  --color-card: var(--surface-card);
+  --color-overlay: var(--surface-overlay);
+  --color-hover: var(--surface-hover);
+  --color-line: var(--surface-border);
+  --color-body: var(--text-color);
+  --color-muted: var(--text-muted);
+  --color-faint: var(--text-faint);
+
+  /* Status roles — the only accent hues besides `primary`. Each resolves to a
+     mode-aware value (see :root / .app-dark): `*` is the solid button fill,
+     `*-soft` a tinted badge background, plain role = readable accent text. */
+  --color-success: var(--success-fg);
+  --color-warning: var(--warning-fg);
+  --color-danger: var(--danger-fg);
+  --color-success-soft: var(--success-soft);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger-soft: var(--danger-soft);
+  --color-success-solid: var(--success);
+  --color-warning-solid: var(--warning);
+  --color-danger-solid: var(--danger);
+}
+
+/*
+ * First-paint fallbacks (default Aura · sky · slate · dark). `initTheme()` runs
+ * before React renders and overwrites these, so they only cover the brief
+ * window before the bundle executes and prevent a flash of unstyled chrome.
+ */
+:root {
+  --primary-50: #f0f9ff;  --primary-100: #e0f2fe; --primary-200: #bae6fd; --primary-300: #7dd3fc;
+  --primary-400: #38bdf8; --primary-500: #0ea5e9; --primary-600: #0284c7; --primary-700: #0369a1;
+  --primary-800: #075985; --primary-900: #0c4a6e; --primary-950: #082f49;
+  --surface-0: #ffffff; --surface-50: #f8fafc; --surface-100: #f1f5f9; --surface-200: #e2e8f0;
+  --surface-300: #cbd5e1; --surface-400: #94a3b8; --surface-500: #64748b; --surface-600: #475569;
+  --surface-700: #334155; --surface-800: #1e293b; --surface-900: #0f172a; --surface-950: #020617;
+
+  --surface-ground: var(--surface-950);
+  --surface-section: var(--surface-900);
+  --surface-card: var(--surface-900);
+  --surface-overlay: var(--surface-800);
+  --surface-hover: var(--surface-800);
+  --surface-border: var(--surface-700);
+  --surface-input: var(--surface-950);
+  --text-color: rgba(255, 255, 255, 0.92);
+  --text-muted: var(--surface-400);
+  --text-faint: var(--surface-500);
+  --primary-color: var(--primary-400);
+  --primary-contrast: var(--surface-900);
+  --primary-hover: var(--primary-300);
+  --primary-active: var(--primary-200);
+  --primary-subtle: color-mix(in srgb, var(--primary-400) 16%, transparent);
+
+  /* Status — LIGHT mode (darker text/fills for contrast on white surfaces). */
+  --success: #059669; --success-fg: #047857; --success-soft: color-mix(in srgb, #059669 12%, transparent);
+  --warning: #d97706; --warning-fg: #b45309; --warning-soft: color-mix(in srgb, #d97706 14%, transparent);
+  --danger:  #e11d48; --danger-fg:  #be123c; --danger-soft:  color-mix(in srgb, #e11d48 12%, transparent);
+}
+
+/* Status — DARK mode (brighter text on tinted/translucent fills). */
+.app-dark {
+  --success: #10b981; --success-fg: #6ee7b7; --success-soft: color-mix(in srgb, #10b981 18%, transparent);
+  --warning: #f59e0b; --warning-fg: #fcd34d; --warning-soft: color-mix(in srgb, #f59e0b 18%, transparent);
+  --danger:  #f43f5e; --danger-fg:  #fda4af; --danger-soft:  color-mix(in srgb, #f43f5e 18%, transparent);
+}
+
+/* Tailwind's `border-*`/`divide-*` default border color → themed border. */
+@theme inline {
+  --color-border: var(--surface-border);
+}
+
+/* 1080p touchscreen ergonomics: large hit targets, no accidental text selection on tap surfaces. */
+@layer base {
+  html, body, #root {
+    height: 100%;
+  }
+  body {
+    background-color: var(--surface-ground);
+    color: var(--text-color);
+    @apply antialiased select-none;
+    font-family: var(--font-sans);
+    touch-action: manipulation;
+  }
+  *, ::before, ::after {
+    border-color: var(--surface-border);
+  }
+  input, textarea {
+    @apply select-text;
+  }
+  button {
+    @apply cursor-pointer;
+  }
+  /* Smooth the dark/light view transition. */
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.25s;
+  }
+}
+
+@layer components {
+  .btn,
+  .btn-primary,
+  .btn-success,
+  .btn-danger,
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition-colors disabled:opacity-40 disabled:pointer-events-none;
+  }
+  .btn-primary {
+    background-color: var(--primary-color);
+    color: var(--primary-contrast);
+  }
+  .btn-primary:hover { background-color: var(--primary-hover); }
+  .btn-primary:active { background-color: var(--primary-active); }
+
+  .btn-success {
+    background-color: var(--success);
+    color: #fff;
+  }
+  .btn-success:hover { background-color: color-mix(in srgb, var(--success) 88%, white); }
+  .btn-success:active { background-color: color-mix(in srgb, var(--success) 88%, black); }
+  .btn-danger {
+    background-color: var(--danger);
+    color: #fff;
+  }
+  .btn-danger:hover { background-color: color-mix(in srgb, var(--danger) 88%, white); }
+  .btn-danger:active { background-color: color-mix(in srgb, var(--danger) 88%, black); }
+  .btn-ghost {
+    background-color: var(--surface-hover);
+    color: var(--text-color);
+  }
+  .btn-ghost:hover { background-color: var(--surface-border); }
+
+  .input {
+    @apply w-full rounded-xl px-4 py-3 text-sm outline-none transition-colors;
+    background-color: var(--surface-input);
+    color: var(--text-color);
+    border: 1px solid var(--surface-border);
+  }
+  .input::placeholder { color: var(--text-faint); }
+  .input:focus {
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 3px var(--primary-subtle);
+  }
+
+  .card {
+    @apply rounded-2xl p-5;
+    background-color: var(--surface-card);
+    border: 1px solid var(--surface-border);
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider;
+    color: var(--text-muted);
+  }
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold;
+  }
+  .th {
+    @apply px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider;
+    color: var(--text-muted);
+  }
+  .td {
+    @apply px-4 py-3 text-sm;
+    color: var(--text-color);
+  }
+}
