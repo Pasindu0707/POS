@@ -103,6 +103,11 @@ export class EmployeesService {
     };
   }
 
+  /** The authenticated employee's currently-open shift, or null if clocked out. */
+  currentShift(employeeId: string): Promise<Shift | null> {
+    return this.openShift(employeeId);
+  }
+
   listShifts(employeeId?: string) {
     return this.db.shift.findMany({
       where: employeeId ? { employeeId } : {},

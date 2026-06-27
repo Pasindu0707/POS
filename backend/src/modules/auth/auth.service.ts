@@ -1,13 +1,15 @@
 import {
+  ForbiddenException,
   Inject,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { Role, User } from '@prisma/client';
+import { Role, TenantStatus, User } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { createHash } from 'crypto';
+import { PrismaService } from '../../prisma/prisma.service';
 import { TENANT_PRISMA, TenantPrismaClient } from '../../prisma/tenant-prisma.provider';
 import { TenantContextService } from '../../common/tenant-context/tenant-context.service';
 import { AccessTokenPayload } from '../../common/guards/jwt-auth.guard';
@@ -27,6 +29,7 @@ export const BCRYPT_ROUNDS = 12;
 export class AuthService {
   constructor(
     @Inject(TENANT_PRISMA) private readonly db: TenantPrismaClient,
+    private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
     private readonly tenantContext: TenantContextService,
@@ -37,17 +40,58 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<AuthResponseDto> {
-    const user = await this.db.user.findFirst({
-      where: { email: dto.email.toLowerCase(), isActive: true },
+    const email = dto.email.toLowerCase();
+
+    // The client no longer supplies a tenant. Email is unique only *within* a
+    // tenant (@@unique([tenantId, email])), so the same address can exist in
+    // several stores — fetch every active match and let the password pick the
+    // right one. The tenant is derived from whichever candidate authenticates.
+    const candidates = await this.prisma.user.findMany({
+      where: { email, isActive: true },
     });
-    if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+
+    let authenticated: User | null = null;
+    for (const candidate of candidates) {
+      if (await bcrypt.compare(dto.password, candidate.passwordHash)) {
+        authenticated = candidate;
+        break;
+      }
+    }
+    if (!authenticated) {
       throw new UnauthorizedException('Invalid credentials');
     }
-    return this.issueTokenPair(user);
+
+    // Validate the resolved tenant before issuing tokens (TenantGuard is
+    // skipped on login, so we mirror its ACTIVE check here).
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: authenticated.tenantId },
+      select: { status: true },
+    });
+    if (!tenant) {
+      throw new UnauthorizedException('Unknown tenant');
+    }
+    if (tenant.status !== TenantStatus.ACTIVE) {
+      throw new ForbiddenException('Tenant subscription is suspended');
+    }
+
+    // Publish the resolved tenant into ALS so the tenant-scoped client used by
+    // issueTokenPair() reads/writes against the correct store.
+    this.tenantContext.setTenant(
+      authenticated.tenantId,
+      authenticated.id,
+      authenticated.role as Role,
+    );
+
+    return this.issueTokenPair(authenticated);
   }
 
   async refresh(refreshToken: string): Promise<AuthResponseDto> {
     const payload = await this.verifyRefreshToken(refreshToken);
+
+    // No tenant header on refresh either: trust the tenant claim inside the
+    // signature-verified token and scope the request to it before any
+    // tenant-scoped query runs.
+    this.tenantContext.setTenant(payload.tenantId, payload.sub);
 
     const stored = await this.db.refreshToken.findFirst({
       where: {
@@ -186,15 +230,10 @@ export class AuthService {
 
   private async verifyRefreshToken(token: string): Promise<RefreshTokenPayload> {
     try {
-      const payload = await this.jwtService.verifyAsync<RefreshTokenPayload>(token, {
+      return await this.jwtService.verifyAsync<RefreshTokenPayload>(token, {
         secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
       });
-      if (payload.tenantId !== this.tenantContext.requireTenantId()) {
-        throw new UnauthorizedException('Refresh token belongs to another tenant');
-      }
-      return payload;
-    } catch (err) {
-      if (err instanceof UnauthorizedException) throw err;
+    } catch {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
   }

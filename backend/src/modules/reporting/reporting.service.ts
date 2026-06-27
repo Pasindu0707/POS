@@ -212,6 +212,7 @@ export class ReportingService {
         location_id: string;
         location_name: string;
         location_type: string;
+        product_count: number;
         units: number;
         low_stock_items: number;
         stock_value: Prisma.Decimal;
@@ -220,6 +221,7 @@ export class ReportingService {
       SELECT l.id   AS location_id,
              l.name AS location_name,
              l.type AS location_type,
+             COALESCE(COUNT(DISTINCT CASE WHEN bs.qty > 0 THEN bs.product_id END), 0)::int AS product_count,
              COALESCE(SUM(bs.qty), 0)::int AS units,
              COALESCE(SUM(CASE WHEN bs.qty > 0 AND bs.qty <= p.low_stock_threshold THEN 1 ELSE 0 END), 0)::int AS low_stock_items,
              COALESCE(SUM(bs.qty * p.price), 0) AS stock_value
@@ -236,6 +238,7 @@ export class ReportingService {
       locationId: r.location_id,
       locationName: r.location_name,
       locationType: r.location_type,
+      productCount: r.product_count,
       units: r.units,
       lowStockItems: r.low_stock_items,
       stockValue: r.stock_value.toFixed(2),

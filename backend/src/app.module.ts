@@ -30,12 +30,29 @@ import { TenantsModule } from './modules/tenants/tenants.module';
     EventEmitterModule.forRoot(),
     BullModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        connection: {
-          host: config.get<string>('REDIS_HOST', 'localhost'),
-          port: Number(config.get<string>('REDIS_PORT', '6379')),
-        },
-      }),
+      useFactory: (config: ConfigService) => {
+        // Prefer a full REDIS_URL (e.g. Upstash gives rediss://default:<pass>@host:port).
+        // rediss:// → TLS. Fall back to host/port for local docker.
+        const url = config.get<string>('REDIS_URL');
+        if (url) {
+          const u = new URL(url);
+          return {
+            connection: {
+              host: u.hostname,
+              port: Number(u.port || 6379),
+              username: u.username || undefined,
+              password: u.password || undefined,
+              tls: u.protocol === 'rediss:' ? {} : undefined,
+            },
+          };
+        }
+        return {
+          connection: {
+            host: config.get<string>('REDIS_HOST', 'localhost'),
+            port: Number(config.get<string>('REDIS_PORT', '6379')),
+          },
+        };
+      },
     }),
     TenantContextModule,
     PrismaModule,

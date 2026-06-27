@@ -17,6 +17,9 @@ import { TenantContextService } from '../../common/tenant-context/tenant-context
 import { CheckoutEngine, EngineResult } from './checkout.engine';
 import { CheckoutDto } from './dto/checkout.dto';
 import { RefundDto, VoidDto } from './dto/refund.dto';
+import { AmendTransactionDto } from './dto/amend-transaction.dto';
+import { PaymentMethod } from '@prisma/client';
+import { randomUUID } from 'crypto';
 
 const money = (value: Prisma.Decimal | number | string): Prisma.Decimal =>
   new Prisma.Decimal(value).toDecimalPlaces(2);
@@ -284,6 +287,169 @@ export class SalesService {
         refundId: result.refund.id,
         refundAmount: refundAmount.toFixed(2),
         refundedItems,
+      },
+    });
+    return result;
+  }
+
+  /**
+   * Destructive correction of a settled bill (e.g. a cashier rang up an extra
+   * item). Each entry is the NEW quantity for an existing line. Totals and stock
+   * are recomputed from the immutable per-unit snapshots, and payments are
+   * reconciled: a net decrease books a Refund (money back), a net increase books
+   * an extra cash Payment. COMPLETED sales only — refunded sales go through the
+   * append-only refund ledger instead.
+   */
+  async amendTransaction(id: string, dto: AmendTransactionDto, user: AuthUser) {
+    const tenantId = this.tenantContext.requireTenantId();
+    const original = await this.getTransaction(id);
+
+    if (original.status !== TransactionStatus.COMPLETED) {
+      throw new BadRequestException(
+        `Only COMPLETED transactions can be amended (is ${original.status})`,
+      );
+    }
+
+    const lineById = new Map(original.lineItems.map((line) => [line.id, line]));
+    for (const item of dto.items) {
+      if (!lineById.has(item.lineItemId)) {
+        throw new BadRequestException(
+          `Line item ${item.lineItemId} does not belong to transaction ${id}`,
+        );
+      }
+    }
+    const newQtyByLine = new Map(dto.items.map((i) => [i.lineItemId, i.qty]));
+
+    // Recompute each line (changed or not) from its snapshots; pro-rate the
+    // line's absolute discount by the quantity change.
+    const recomputed = original.lineItems.map((line) => {
+      const newQty = newQtyByLine.get(line.id) ?? line.qty;
+      const unitPrice = money(line.unitPriceSnapshot);
+      const taxRate = new Prisma.Decimal(line.taxRateSnapshot);
+      const discount =
+        line.qty > 0 ? money(money(line.discountSnapshot).mul(newQty).div(line.qty)) : new Prisma.Decimal(0);
+      const gross = money(unitPrice.mul(newQty));
+      const taxable = Prisma.Decimal.max(gross.minus(discount), new Prisma.Decimal(0));
+      const tax = money(taxable.mul(taxRate));
+      const lineTotal = money(taxable.plus(tax));
+      return { line, newQty, delta: newQty - line.qty, gross, discount, tax, lineTotal };
+    });
+
+    const subtotal = money(recomputed.reduce((s, r) => s.plus(r.gross), new Prisma.Decimal(0)));
+    const discountTotal = money(recomputed.reduce((s, r) => s.plus(r.discount), new Prisma.Decimal(0)));
+    const taxTotal = money(recomputed.reduce((s, r) => s.plus(r.tax), new Prisma.Decimal(0)));
+    const newTotal = money(subtotal.minus(discountTotal).plus(taxTotal));
+    const oldTotal = money(original.total);
+    const diff = money(newTotal.minus(oldTotal)); // <0 = refund owed, >0 = extra charge
+
+    if (recomputed.every((r) => r.delta === 0)) {
+      throw new BadRequestException('No quantity changes supplied');
+    }
+
+    const result = await this.db.$transaction(async (tx) => {
+      // Apply line + stock changes.
+      for (const r of recomputed) {
+        if (r.delta !== 0) {
+          // Selling more reduces stock; removing items restores it.
+          const stockChange = -r.delta;
+          await tx.product.update({
+            where: { id: r.line.productId },
+            data: { stockQty: { increment: stockChange } },
+          });
+          await this.restoreBranchStock(tx, original.branchId, r.line.productId, stockChange);
+        }
+        if (r.newQty === 0) {
+          await tx.lineItem.delete({ where: { id: r.line.id } });
+        } else if (r.delta !== 0) {
+          await tx.lineItem.update({
+            where: { id: r.line.id },
+            data: { qty: r.newQty, discountSnapshot: r.discount, lineTotal: r.lineTotal },
+          });
+        }
+      }
+
+      // Inventory history for the stock movement.
+      const movements = recomputed.filter((r) => r.delta !== 0);
+      if (movements.length) {
+        await tx.inventoryLog.createMany({
+          data: movements.map((r) => ({
+            tenantId,
+            productId: r.line.productId,
+            changeQty: -r.delta,
+            reason: InventoryReason.ADJUSTMENT,
+            employeeId: user.userId,
+            locationId: original.branchId,
+            note: `Amend of transaction ${id}: ${dto.reason}`,
+          })),
+        });
+      }
+
+      // Payment reconciliation.
+      let refundId: string | null = null;
+      if (diff.lessThan(0)) {
+        const refundAmount = money(diff.abs());
+        const refundedItems = movements
+          .filter((r) => r.delta < 0)
+          .map((r) => ({
+            lineItemId: r.line.id,
+            productId: r.line.productId,
+            qty: -r.delta,
+            amount: money(money(r.line.unitPriceSnapshot).mul(-r.delta)).toFixed(2),
+          }));
+        const refund = await tx.refund.create({
+          data: {
+            tenantId,
+            transactionId: id,
+            employeeId: user.userId,
+            amount: refundAmount,
+            reason: `Amend: ${dto.reason}`,
+            refundedItems: refundedItems as unknown as Prisma.InputJsonValue,
+          },
+        });
+        refundId = refund.id;
+      } else if (diff.greaterThan(0)) {
+        await tx.payment.create({
+          data: {
+            tenantId,
+            transactionId: id,
+            method: PaymentMethod.CASH,
+            amount: money(diff),
+            status: PaymentStatus.PAID,
+            idempotencyKey: `amend-${randomUUID()}`,
+            cashReceived: money(diff),
+            changeGiven: new Prisma.Decimal(0),
+          } as Prisma.PaymentUncheckedCreateInput,
+        });
+      }
+
+      const remaining = recomputed.reduce((sum, r) => sum + r.newQty, 0);
+      const status =
+        remaining === 0 ? TransactionStatus.REFUNDED : original.status;
+
+      const updated = await tx.transaction.update({
+        where: { id },
+        data: {
+          subtotal,
+          discountTotal,
+          taxTotal,
+          total: newTotal,
+          status,
+          paymentStatus: remaining === 0 ? PaymentStatus.REFUNDED : original.paymentStatus,
+        },
+        include: { lineItems: true, payments: true, refunds: true },
+      });
+      return { transaction: updated, refundId };
+    });
+
+    this.tenantContext.setAuditSnapshot({
+      entityId: id,
+      before: { total: oldTotal.toFixed(2), status: original.status },
+      after: {
+        total: newTotal.toFixed(2),
+        status: result.transaction.status,
+        difference: diff.toFixed(2),
+        refundId: result.refundId,
+        reason: dto.reason,
       },
     });
     return result;

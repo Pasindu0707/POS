@@ -53,6 +53,12 @@ export class EmployeesController {
     return this.employeesService.updateEmployee(id, dto);
   }
 
+  @Get('me/shift')
+  @ApiOperation({ summary: "The authenticated employee's open shift (null if clocked out)" })
+  currentShift(@CurrentUser() user: AuthUser) {
+    return this.employeesService.currentShift(user.userId);
+  }
+
   @Post('clock-in')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Mechanical clock-in for the authenticated employee' })

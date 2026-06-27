@@ -19,6 +19,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { CheckoutDto } from './dto/checkout.dto';
 import { RefundDto, VoidDto } from './dto/refund.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
+import { AmendTransactionDto } from './dto/amend-transaction.dto';
 import { SalesService } from './sales.service';
 
 @ApiTags('sales')
@@ -82,5 +83,20 @@ export class SalesController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.salesService.refundTransaction(id, dto, user);
+  }
+
+  @Patch('transactions/:id/amend')
+  @Roles(Role.OWNER, Role.MANAGER)
+  @Audited('SALE_AMEND', 'Transaction')
+  @ApiOperation({
+    summary:
+      'Destructively correct a settled bill (new line quantities): recomputes totals + stock and reconciles payments (refund/extra charge)',
+  })
+  amendTransaction(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AmendTransactionDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.salesService.amendTransaction(id, dto, user);
   }
 }
